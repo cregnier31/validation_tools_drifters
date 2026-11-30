@@ -223,6 +223,53 @@ def draw_regional_slide(loaded, days, output, reference_day):
     print(f"Saved {output}")
 
 
+def load_regional_cache(selected, basins, args):
+    """Persist per-cycle separation arrays and region labels, independently of plot settings."""
+    import hashlib
+    import json
+    import os
+    import tempfile
+
+    def fingerprint(path):
+        path = Path(path).resolve()
+        stat = path.stat()
+        return [str(path), stat.st_size, stat.st_mtime_ns]
+
+    cache_dir = args.cache_dir or args.regions_dir / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    polygon = fingerprint(args.regions_file)
+    loaded = []
+    for name, path in selected:
+        key = {"version": 1, "source": fingerprint(path), "polygon": polygon,
+               "name_column": args.region_name_column,
+               "reference_day": args.region_reference_day}
+        digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:24]
+        cache = cache_dir / f"separation_{digest}.pkl"
+        if cache.exists() and not args.rebuild_cache:
+            print(f"{name}: loading regional cache {cache}", flush=True)
+            with cache.open("rb") as stream:
+                cycles = pickle.load(stream)
+        else:
+            if args.plot_only:
+                raise FileNotFoundError(f"No current cache for {name}: {cache}. Run without --plot-only first.")
+            print(f"{name}: building regional cache", flush=True)
+            cycles = load_separation(path, basins, args.region_reference_day)
+            if fingerprint(path) != key["source"] or fingerprint(args.regions_file) != polygon:
+                raise RuntimeError("Input changed while building cache; rerun.")
+            tmp = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
+                    tmp = Path(stream.name)
+                    pickle.dump(cycles, stream, protocol=pickle.HIGHEST_PROTOCOL)
+                os.replace(tmp, cache)
+            finally:
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
+            print(f"{name}: saved regional cache {cache}", flush=True)
+        loaded.append((name, cycles))
+    return loaded
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--system", nargs=2, action="append", metavar=("NAME", "PICKLE"),
@@ -238,7 +285,16 @@ def main():
     parser.add_argument("--region", default="Global", help="Exact polygon name or all")
     parser.add_argument("--region-reference-day", type=int, choices=[1],
                         help="Explicitly classify by observed day-1 endpoint for older pickles")
+    parser.add_argument("--cache-dir", type=Path, help="Regional intermediate cache directory")
+    cache_mode = parser.add_mutually_exclusive_group()
+    cache_mode.add_argument("--rebuild-cache", action="store_true")
+    cache_mode.add_argument("--plot-only", action="store_true", help="Require existing regional caches")
+    parser.add_argument("--slide-only", action="store_true", help="Only generate the three-basin presentation figure")
     args = parser.parse_args()
+    if args.slide_only and args.region.lower() != "all":
+        parser.error("--slide-only requires --region all")
+    if args.region == "Global" and (args.plot_only or args.rebuild_cache):
+        parser.error("Regional cache options require --region all or a named region")
     selected = list(args.system or [])
     if args.gloens_pickle:
         selected.append(("GLOENS", str(args.gloens_pickle)))
@@ -278,17 +334,19 @@ def main():
             raise ValueError(f"No name field in polygon dataset: {list(basins.columns)}")
         basins = basins.rename(columns={name_column: "region"})[["region", "geometry"]]
         basins = basins.dissolve(by="region", as_index=False)
-        plot_regions(basins, args.output.parent / "ocean_regions_eckert4.png")
+        if not args.slide_only:
+            plot_regions(basins, args.output.parent / "ocean_regions_eckert4.png")
         names = sorted(basins.region.unique())
         regions = ["Global", *names] if args.region.lower() == "all" else [args.region]
         if any(region not in ["Global", *names] for region in regions):
             parser.error(f"Available regions: {names}")
-        loaded = [(name, load_separation(path, basins, args.region_reference_day))
-                  for name, path in selected]
+        loaded = load_regional_cache(selected, basins, args)
         if args.region.lower() == "all":
             draw_regional_slide(loaded, days,
                                 args.output.parent / "regional_separation_slide.png",
                                 args.region_reference_day)
+        if args.slide_only:
+            return
         import csv
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.with_name(args.output.stem + "_regional_counts.csv").open("w") as stream:
