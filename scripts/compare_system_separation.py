@@ -163,6 +163,66 @@ def draw_comparison(systems, days, output, region=None):
     return counts
 
 
+def draw_regional_slide(loaded, days, output, reference_day):
+    """Three-basin presentation figure; bold median marks the lowest sample median."""
+    regions = ("North Atlantic Ocean", "North Pacific Ocean", "Indian Ocean")
+    wanted = ("GLOENS", "GLO12_025", "GLONET", "GLONET3")
+    systems = [(name, cycles, plt.get_cmap("tab10")(i % 10))
+               for i, (name, cycles) in enumerate(loaded) if name in wanted]
+    if set(name for name, _, _ in systems) != set(wanted):
+        print("Skipping regional slide: requires " + ", ".join(wanted))
+        return
+    days = [d for d in days if 1 <= d <= 9]
+    if not days:
+        return
+    fig, axes = plt.subplots(1, 3, figsize=(16, 9), sharey=True)
+    width = 0.19
+    for ax, region in zip(axes, regions):
+        regional = [(name, [a[labels == region] for a, labels in cycles], color)
+                    for name, cycles, color in systems]
+        for k, day in enumerate(days):
+            samples = [samples_at(arrays, day) for _, arrays, _ in regional]
+            medians = [np.median(a) if a.size else np.inf for a in samples]
+            best = min(medians)
+            for j, ((name, _, color), values) in enumerate(zip(regional, samples)):
+                if not values.size:
+                    continue
+                winner = medians[j] == best
+                ax.boxplot([values], positions=[k + (j - 1.5) * width],
+                           widths=width * 0.86, showfliers=False, whis=1.5,
+                           patch_artist=True, manage_ticks=False,
+                           boxprops={"facecolor": color, "edgecolor": color, "alpha": 0.55},
+                           whiskerprops={"color": color}, capprops={"color": color},
+                           medianprops={"color": "black", "linewidth": 4 if winner else 1.4})
+        ax.set_title(region, fontsize=18, pad=12)
+        ax.set_xticks(range(len(days)), [str(d) for d in days])
+        ax.set_xlim(-0.55, len(days) - 0.45)
+        ax.set_ylim(bottom=0)
+        ax.tick_params(labelsize=14)
+        ax.grid(axis="y", alpha=0.25)
+        ax.set_axisbelow(True)
+    axes[0].set_ylabel("Separation distance (km)", fontsize=17)
+    fig.supxlabel("Forecast lead time (days)", fontsize=17, y=0.19)
+    fig.suptitle("Regional drifter separation distance", fontsize=24, y=0.96)
+    from matplotlib.lines import Line2D
+    handles = [Patch(facecolor=color, edgecolor=color, alpha=0.55, label=name)
+               for name, _, color in systems]
+    handles.append(Line2D([0], [0], color="black", linewidth=4,
+                          label="Lowest median"))
+    fig.legend(handles=handles, loc="lower center", ncol=5,
+               bbox_to_anchor=(0.5, 0.09), fontsize=15, frameon=False)
+    note = "Boxes: IQR; whiskers: 1.5×IQR; outliers hidden. System-specific valid samples."
+    if reference_day:
+        note += " Regions assigned using observed day 1."
+    fig.text(0.5, 0.055, note, ha="center", fontsize=11)
+    fig.subplots_adjust(left=0.08, right=0.98, top=0.86, bottom=0.26, wspace=0.12)
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=300)
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--system", nargs=2, action="append", metavar=("NAME", "PICKLE"),
@@ -225,6 +285,10 @@ def main():
             parser.error(f"Available regions: {names}")
         loaded = [(name, load_separation(path, basins, args.region_reference_day))
                   for name, path in selected]
+        if args.region.lower() == "all":
+            draw_regional_slide(loaded, days,
+                                args.output.parent / "regional_separation_slide.png",
+                                args.region_reference_day)
         import csv
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.with_name(args.output.stem + "_regional_counts.csv").open("w") as stream:
