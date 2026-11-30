@@ -6,6 +6,7 @@ Usage:
 """
 import argparse
 import pickle
+import re
 from pathlib import Path
 
 import matplotlib
@@ -17,7 +18,7 @@ from matplotlib.patches import Patch
 DEFAULT_DAYS = (1, 3, 5, 7, 9, 12, 15, 18, 20, 24, 28)
 
 
-def load_separation(path):
+def load_separation(path, basins=None, reference_day=None):
     with Path(path).open("rb") as stream:
         results = pickle.load(stream)
     if not isinstance(results, (list, tuple)):
@@ -36,10 +37,38 @@ def load_separation(path):
             values = values[None, :]
         if values.ndim != 2:
             raise ValueError(f"{path}: unexpected separation shape {values.shape}")
-        arrays.append(values)
+        if basins is None:
+            arrays.append(values)
+            continue
+        if reference_day is None:
+            if "initial_observed_lon" not in diagnostics or "initial_observed_lat" not in diagnostics:
+                raise ValueError(f"{path}: initial coordinates missing; use --region-reference-day 1 explicitly for existing endpoint-only pickles")
+            lon = np.atleast_1d(diagnostics["initial_observed_lon"])
+            lat = np.atleast_1d(diagnostics["initial_observed_lat"])
+        else:
+            lon, lat = (np.asarray(diagnostics[k], dtype=float).reshape(values.shape)[:, reference_day - 1]
+                        for k in ("observed_lon", "observed_lat"))
+        if lon.shape != (values.shape[0],) or lat.shape != lon.shape:
+            raise ValueError(f"{path}: coordinate and separation rows differ")
+        arrays.append((values, classify(lon, lat, basins)))
     if not arrays:
         raise ValueError(f"{path}: no instantaneous_separation_km diagnostics found")
     return arrays
+
+
+def classify(lon, lat, basins):
+    import geopandas as gpd
+    valid = np.isfinite(lon) & np.isfinite(lat) & (np.abs(lat) <= 90)
+    labels = np.full(len(lon), "Unassigned", dtype=object)
+    points = gpd.GeoDataFrame(geometry=gpd.points_from_xy(
+        (lon[valid] + 180) % 360 - 180, lat[valid]), crs="EPSG:4326",
+        index=np.flatnonzero(valid))
+    joined = gpd.sjoin(points, basins[["region", "geometry"]], how="inner", predicate="intersects")
+    for idx, group in joined.groupby(level=0):
+        names = group["region"].unique()
+        if len(names) == 1:
+            labels[idx] = names[0]
+    return labels
 
 
 def samples_at(arrays, day):
@@ -50,7 +79,7 @@ def samples_at(arrays, day):
     return values[np.isfinite(values)]
 
 
-def draw_comparison(systems, days, output):
+def draw_comparison(systems, days, output, region=None):
     fig, ax = plt.subplots(figsize=(max(12, len(days) * 1.2), 6.5))
     palette = plt.get_cmap("tab10")
     count = len(systems)
@@ -83,7 +112,7 @@ def draw_comparison(systems, days, output):
     ax.set_xticks(range(len(days)), [str(d) for d in days])
     ax.set_xlabel("Forecast lead (days)", fontsize=17)
     ax.set_ylabel("Model–observation endpoint separation (km)", fontsize=17)
-    ax.set_title("Drifter separation distance: " + " vs ".join(name for name, _ in systems),
+    ax.set_title("Drifter separation distance: " + " vs ".join(name for name, _ in systems) + ("\n" + region if region else ""),
                  fontsize=20, pad=16)
     ax.tick_params(axis="both", which="major", labelsize=17)
     ax.grid(axis="y", alpha=0.25)
@@ -109,6 +138,10 @@ def main():
     parser.add_argument("--output", type=Path,
                         default=Path("imgs/AdvectionRK4/system_separation_boxplots.png"))
     parser.add_argument("--days", type=int, nargs="+", default=DEFAULT_DAYS)
+    parser.add_argument("--regions-file", type=Path, help="Marine Regions GOaS v1 GeoPackage or shapefile")
+    parser.add_argument("--region", default="Global", help="Exact polygon name or all")
+    parser.add_argument("--region-reference-day", type=int, choices=[1],
+                        help="Explicitly classify by observed day-1 endpoint for older pickles")
     args = parser.parse_args()
     selected = list(args.system or [])
     if args.gloens_pickle:
@@ -123,6 +156,40 @@ def main():
     days = sorted(set(args.days))
     if any(d < 1 for d in days):
         parser.error("Lead days must be positive")
+    if args.region != "Global":
+        if not args.regions_file:
+            parser.error("--regions-file is required for regional comparisons")
+        import geopandas as gpd
+        basins = gpd.read_file(args.regions_file).to_crs("EPSG:4326")
+        name_column = next((c for c in basins.columns if c.lower() == "name"), None)
+        if name_column is None:
+            raise ValueError(f"No name field in polygon dataset: {list(basins.columns)}")
+        basins = basins.rename(columns={name_column: "region"})[["region", "geometry"]]
+        basins = basins.dissolve(by="region", as_index=False)
+        names = sorted(basins.region.unique())
+        regions = ["Global", *names] if args.region.lower() == "all" else [args.region]
+        if any(region not in ["Global", *names] for region in regions):
+            parser.error(f"Available regions: {names}")
+        loaded = [(name, load_separation(path, basins, args.region_reference_day))
+                  for name, path in selected]
+        import csv
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.with_name(args.output.stem + "_regional_counts.csv").open("w") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["region", "system", "day", "valid_samples"])
+            for name, cycles in loaded:
+                print(name, "unassigned:", sum(np.count_nonzero(labels == "Unassigned") for _, labels in cycles))
+            for region in regions:
+                systems = [(name, [a if region == "Global" else a[labels == region]
+                                   for a, labels in cycles]) for name, cycles in loaded]
+                slug = re.sub(r"[^a-zA-Z0-9]+", "_", region).strip("_")
+                output = args.output.with_name(args.output.stem + "_" + slug + args.output.suffix)
+                title = region + (" (observed day 1)" if args.region_reference_day and region != "Global" else "")
+                counts = draw_comparison(systems, days, output, title)
+                for (name, day), n in counts.items():
+                    writer.writerow([region, name, day, n])
+                print(f"Saved {output}")
+        return
     systems = [(name, load_separation(path)) for name, path in selected]
     counts = draw_comparison(systems, days, args.output)
     print(f"Saved {args.output}")
