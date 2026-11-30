@@ -139,6 +139,8 @@ def main():
                         default=Path("imgs/AdvectionRK4/system_separation_boxplots.png"))
     parser.add_argument("--days", type=int, nargs="+", default=DEFAULT_DAYS)
     parser.add_argument("--regions-file", type=Path, help="Marine Regions GOaS v1 GeoPackage or shapefile")
+    parser.add_argument("--regions-dir", type=Path, default=Path("/scratch/cregnier/WORK_lagrangian/REGIONS"))
+    parser.add_argument("--region-name-column", help="Override polygon name field")
     parser.add_argument("--region", default="Global", help="Exact polygon name or all")
     parser.add_argument("--region-reference-day", type=int, choices=[1],
                         help="Explicitly classify by observed day-1 endpoint for older pickles")
@@ -158,11 +160,27 @@ def main():
         parser.error("Lead days must be positive")
     if args.region != "Global":
         if not args.regions_file:
-            parser.error("--regions-file is required for regional comparisons")
+            candidates = sorted(args.regions_dir.rglob("*.gpkg"))
+            if not candidates:
+                import zipfile
+                archive = args.regions_dir / "GOaS_v1_20211214_gpkg.zip"
+                if archive.is_file():
+                    with zipfile.ZipFile(archive) as z:
+                        for member in z.infolist():
+                            if member.filename.lower().endswith(".gpkg"):
+                                target = args.regions_dir / Path(member.filename).name
+                                with z.open(member) as src, target.open("wb") as dst:
+                                    import shutil
+                                    shutil.copyfileobj(src, dst)
+                    candidates = sorted(args.regions_dir.rglob("*.gpkg"))
+            if len(candidates) != 1:
+                parser.error(f"Expected one GeoPackage in {args.regions_dir}; found {candidates}. Use --regions-file.")
+            args.regions_file = candidates[0]
+        print(f"Using region polygons: {args.regions_file}")
         import geopandas as gpd
         basins = gpd.read_file(args.regions_file).to_crs("EPSG:4326")
-        name_column = next((c for c in basins.columns if c.lower() == "name"), None)
-        if name_column is None:
+        name_column = args.region_name_column or next((c for key in ("name", "geoname", "region", "ocean", "sea_name") for c in basins.columns if c.lower() == key), None)
+        if name_column not in basins.columns:
             raise ValueError(f"No name field in polygon dataset: {list(basins.columns)}")
         basins = basins.rename(columns={name_column: "region"})[["region", "geometry"]]
         basins = basins.dissolve(by="region", as_index=False)
@@ -176,7 +194,7 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.with_name(args.output.stem + "_regional_counts.csv").open("w") as stream:
             writer = csv.writer(stream)
-            writer.writerow(["region", "system", "day", "valid_samples"])
+            writer.writerow(["region", "system", "day", "valid_samples", "mean_km", "median_km", "p25_km", "p75_km", "p90_km"])
             for name, cycles in loaded:
                 print(name, "unassigned:", sum(np.count_nonzero(labels == "Unassigned") for _, labels in cycles))
             for region in regions:
@@ -187,7 +205,9 @@ def main():
                 title = region + (" (observed day 1)" if args.region_reference_day and region != "Global" else "")
                 counts = draw_comparison(systems, days, output, title)
                 for (name, day), n in counts.items():
-                    writer.writerow([region, name, day, n])
+                    a = samples_at(dict(systems)[name], day)
+                    stats = [float(np.mean(a)), *np.percentile(a, [50, 25, 75, 90])] if n else [""] * 5
+                    writer.writerow([region, name, day, n, *stats])
                 print(f"Saved {output}")
         return
     systems = [(name, load_separation(path)) for name, path in selected]
