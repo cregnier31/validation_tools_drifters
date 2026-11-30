@@ -71,6 +71,40 @@ def classify(lon, lat, basins):
     return labels
 
 
+def plot_regions(basins, output):
+    """Plot the actual Marine Regions polygons on an equal-area world map."""
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+
+    fig, ax = plt.subplots(figsize=(15, 9),
+                           subplot_kw={"projection": ccrs.EckertIV()})
+    ax.set_global()
+    ax.set_facecolor("white")
+    palette = plt.get_cmap("tab10")
+    handles = []
+    for i, row in enumerate(basins.sort_values("region").itertuples()):
+        color = palette(i % 10)
+        ax.add_geometries([row.geometry], crs=ccrs.PlateCarree(),
+                          facecolor=color, edgecolor="white",
+                          linewidth=0.5, alpha=0.75, zorder=1)
+        handles.append(Patch(facecolor=color, alpha=0.75, label=row.region))
+    ax.add_feature(cfeature.LAND.with_scale("50m"), facecolor="0.75",
+                   edgecolor="none", zorder=2)
+    ax.coastlines(resolution="50m", linewidth=0.45, color="0.35", zorder=3)
+    ax.set_title("Ocean regions – Marine Regions Global Oceans and Seas (2021)",
+                 fontsize=19, pad=12)
+    fig.legend(handles=handles, loc="lower center", ncol=2,
+               bbox_to_anchor=(0.5, 0.045), fontsize=12, frameon=False)
+    fig.text(0.5, 0.015, "Source: Marine Regions / VLIZ (2021), doi:10.14284/542",
+             ha="center", fontsize=10)
+    fig.subplots_adjust(left=0.025, right=0.975, top=0.92, bottom=0.25)
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
 def samples_at(arrays, day):
     chunks = [a[:, day - 1] for a in arrays if a.shape[1] >= day]
     if not chunks:
@@ -184,6 +218,7 @@ def main():
             raise ValueError(f"No name field in polygon dataset: {list(basins.columns)}")
         basins = basins.rename(columns={name_column: "region"})[["region", "geometry"]]
         basins = basins.dissolve(by="region", as_index=False)
+        plot_regions(basins, args.output.parent / "ocean_regions_eckert4.png")
         names = sorted(basins.region.unique())
         regions = ["Global", *names] if args.region.lower() == "all" else [args.region]
         if any(region not in ["Global", *names] for region in regions):
