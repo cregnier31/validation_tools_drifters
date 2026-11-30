@@ -501,6 +501,8 @@ def read_traj_compute_scores(day,
                                * 1000.0 / (hours * 3600.0))
     diagnostic_daily["directional_error_deg"] = np.stack(angular, axis=-1)
     diagnostic_daily["observed_speed_ms"] = np.stack(observed_speeds, axis=-1)
+    diagnostic_daily["initial_observed_lon"] = drifter_lon[..., 0]
+    diagnostic_daily["initial_observed_lat"] = drifter_lat[..., 0]
     diagnostic_daily["observed_lon"] = drifter_lon[..., endpoint_indices]
     diagnostic_daily["observed_lat"] = drifter_lat[..., endpoint_indices]
     diagnostic_daily["model_lon"] = traj_lon[..., endpoint_indices]
