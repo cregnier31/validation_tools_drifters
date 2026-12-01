@@ -149,7 +149,7 @@ def draw_dynamical_summary(loaded, output, reference_day):
         ax.grid(axis="y", alpha=0.25)
         ax.set_axisbelow(True)
     axes[0].set_ylabel("Separation distance (km)", fontsize=17)
-    fig.suptitle("Drifter separation by dynamical regime", fontsize=24, y=0.96)
+    fig.suptitle("Drifter separation by ocean dynamical regime in 2024", fontsize=24, y=0.96)
     from matplotlib.lines import Line2D
     handles = [Patch(facecolor=palette(index), alpha=0.55, label=name)
                for name, index in colors.items()]
