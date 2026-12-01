@@ -135,6 +135,14 @@ def draw_dynamical_summary(loaded, output, reference_day):
                             color=color, markersize=5, clip_on=False)
         ax.set_title(f"Day {day}", fontsize=20)
         ax.set_xticks(range(len(regions)), [label for _, label in regions], rotation=25, ha="right")
+        # Match the geographic regime map, preserving system colors in the boxes.
+        for tick, color in zip(ax.get_xticklabels(),
+                               ["#d73027", "#e6ab02", "#3288bd", "#7b3294", "#b8d9c2"]):
+            tick.set_color(color)
+            tick.set_fontweight("bold")
+            # A dark outline keeps the lighter map colors readable on white.
+            import matplotlib.patheffects as pe
+            tick.set_path_effects([pe.withStroke(linewidth=0.65, foreground="#555555")])
         ax.set_xlim(-0.55, len(regions) - 0.45)
         ax.set_ylim(0, ymax)
         ax.tick_params(labelsize=13)
