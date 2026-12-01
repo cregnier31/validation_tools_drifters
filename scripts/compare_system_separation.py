@@ -110,7 +110,7 @@ def draw_dynamical_summary(loaded, output, reference_day):
                       for name in colors} for key, _ in regions}
     fig, axes = plt.subplots(1, 3, figsize=(16, 9), sharey=False)
     clipped = []
-    for ax, (day, ymax) in zip(axes, [(1, 50), (3, 150), (9, 300)]):
+    for ax, (day, ymax) in zip(axes, [(1, 45), (3, 120), (9, 300)]):
         for i, (key, label) in enumerate(regions):
             stats = {}
             for name in colors:
