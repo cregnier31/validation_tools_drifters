@@ -56,7 +56,74 @@ def load_separation(path, basins=None, reference_day=None):
     return arrays
 
 
+class GridMasks:
+    """Independent Boolean memberships on the published regular one-degree grid."""
+    def __init__(self, path):
+        import xarray as xr
+        self.masks = {}
+        with xr.open_dataset(path) as ds:
+            for name, da in ds.data_vars.items():
+                if set(da.dims) != {"lat", "lon"}:
+                    continue
+                da = da.transpose("lat", "lon")
+                da = da.assign_coords(lon=(da.lon + 180) % 360 - 180).sortby("lon").sortby("lat")
+                a = np.asarray(da.values)
+                finite = a[np.isfinite(a)]
+                if finite.size and np.isin(finite, [0, 1]).all():
+                    self.masks[name] = a == 1
+                    self.lon = da.lon.values
+                    self.lat = da.lat.values
+        if not self.masks:
+            raise ValueError("No Boolean masks found")
+        if not (len(self.lon) == 360 and len(self.lat) == 180
+                and np.allclose(np.diff(self.lon), 1)
+                and np.allclose(np.diff(self.lat), 1)):
+            raise ValueError("Expected regular global one-degree mask grid")
+
+    def classify(self, lon, lat):
+        valid = np.isfinite(lon) & np.isfinite(lat) & (np.abs(lat) <= 90)
+        x = np.floor((lon[valid] - self.lon[0] + 0.5) % 360).astype(int)
+        y = np.floor(lat[valid] - self.lat[0] + 0.5).astype(int).clip(0, 179)
+        result = {}
+        for name, mask in self.masks.items():
+            member = np.zeros(len(lon), dtype=bool)
+            member[valid] = mask[y, x]
+            result[name] = member
+        return result
+
+
+def compare_masks(selected, days, args):
+    import csv
+    args.regions_file = args.regions_file or args.regions_dir / "ocean_basins_and_dynamical_masks.nc"
+    masks = GridMasks(args.regions_file)
+    names = list(masks.masks)
+    print("Available masks:", ", ".join(names))
+    regions = names if args.region.lower() == "all" else [args.region]
+    if any(name not in names for name in regions):
+        raise ValueError(f"Unknown mask; available: {names}")
+    loaded = load_regional_cache(selected, masks, args)
+    output = args.output.parent / "dynamical"
+    output.mkdir(parents=True, exist_ok=True)
+    suffix = "all" if args.region.lower() == "all" else args.region
+    with (output / f"separation_mask_counts_{suffix}.csv").open("w") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["region", "system", "day", "valid_samples", "mean_km",
+                         "median_km", "p25_km", "p75_km", "p90_km"])
+        for region in regions:
+            systems = [(name, [a[membership[region]] for a, membership in cycles])
+                       for name, cycles in loaded]
+            counts = draw_comparison(systems, days, output / f"separation_{region}.png",
+                                     region + (" (observed day 1)" if args.region_reference_day else ""))
+            for (name, day), n in counts.items():
+                a = samples_at(dict(systems)[name], day)
+                stats = [float(np.mean(a)), *np.percentile(a, [50, 25, 75, 90])] if n else [""] * 5
+                writer.writerow([region, name, day, n, *stats])
+            print(f"Saved mask comparison: {region}")
+
+
 def classify(lon, lat, basins):
+    if isinstance(basins, GridMasks):
+        return basins.classify(lon, lat)
     import geopandas as gpd
     valid = np.isfinite(lon) & np.isfinite(lat) & (np.abs(lat) <= 90)
     labels = np.full(len(lon), "Unassigned", dtype=object)
@@ -243,6 +310,8 @@ def load_regional_cache(selected, basins, args):
         key = {"version": 1, "source": fingerprint(path), "polygon": polygon,
                "name_column": args.region_name_column,
                "reference_day": args.region_reference_day}
+        if isinstance(basins, GridMasks):
+            key["mask_membership_version"] = 1
         digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:24]
         cache = cache_dir / f"separation_{digest}.pkl"
         if cache.exists() and not args.rebuild_cache:
@@ -290,6 +359,7 @@ def main():
     cache_mode.add_argument("--rebuild-cache", action="store_true")
     cache_mode.add_argument("--plot-only", action="store_true", help="Require existing regional caches")
     parser.add_argument("--slide-only", action="store_true", help="Only generate the three-basin presentation figure")
+    parser.add_argument("--region-type", choices=["basin", "dynamical"], default="basin")
     args = parser.parse_args()
     if args.slide_only and args.region.lower() != "all":
         parser.error("--slide-only requires --region all")
@@ -308,6 +378,11 @@ def main():
     days = sorted(set(args.days))
     if any(d < 1 for d in days):
         parser.error("Lead days must be positive")
+    if args.region_type == "dynamical":
+        if args.slide_only:
+            parser.error("--slide-only is not supported for dynamical masks yet")
+        compare_masks(selected, days, args)
+        return
     if args.region != "Global":
         if not args.regions_file:
             candidates = sorted(args.regions_dir.rglob("*.gpkg"))
