@@ -92,6 +92,75 @@ class GridMasks:
         return result
 
 
+def draw_dynamical_summary(loaded, output, reference_day):
+    """Three lead-time panels, exact 10th/90th percentile whiskers from cached samples."""
+    regions = [
+        ("boundarycurrents_processes_mask", "Boundary\ncurrents"),
+        ("equator_processes_mask", "Equator"),
+        ("gyres_processes_mask", "Gyres"),
+        ("acc_processes_mask", "ACC"),
+        ("remaining_processes_mask", "Remaining"),
+    ]
+    colors = {"GLOENS": 0, "GLO12_025": 2, "GLONET": 3, "GLONET3": 4}
+    by_name = dict(loaded)
+    if not set(colors).issubset(by_name):
+        raise ValueError("Dynamical summary requires " + ", ".join(colors))
+    palette = plt.get_cmap("tab10")
+    regional = {key: {name: [a[membership[key]] for a, membership in by_name[name]]
+                      for name in colors} for key, _ in regions}
+    fig, axes = plt.subplots(1, 3, figsize=(16, 9), sharey=False)
+    clipped = []
+    for ax, (day, ymax) in zip(axes, [(1, 50), (3, 100), (9, 250)]):
+        for i, (key, label) in enumerate(regions):
+            stats = {}
+            for name in colors:
+                values = samples_at(regional[key][name], day)
+                if values.size:
+                    p10, q1, med, q3, p90 = np.percentile(values, [10, 25, 50, 75, 90])
+                    stats[name] = dict(whislo=p10, q1=q1, med=med, q3=q3, whishi=p90, fliers=[])
+            best = min((v["med"] for v in stats.values()), default=np.inf)
+            for j, (name, index) in enumerate(colors.items()):
+                if name not in stats:
+                    continue
+                st = stats[name]
+                color = palette(index)
+                ax.bxp([st], positions=[i + (j - 1.5) * 0.19], widths=0.16,
+                       showfliers=False, patch_artist=True, manage_ticks=False,
+                       boxprops={"facecolor": color, "edgecolor": color, "alpha": 0.55},
+                       whiskerprops={"color": color}, capprops={"color": color},
+                       medianprops={"color": "black", "linewidth": 4 if st["med"] == best else 1.4})
+                if st["whishi"] > ymax:
+                    clipped.append(f"D{day} {key} {name}: P90={st['whishi']:.1f} km")
+                    ax.plot(i + (j - 1.5) * 0.19, ymax * 0.98, marker="^",
+                            color=color, markersize=5, clip_on=False)
+        ax.set_title(f"Day {day}", fontsize=20)
+        ax.set_xticks(range(len(regions)), [label for _, label in regions], rotation=25, ha="right")
+        ax.set_xlim(-0.55, len(regions) - 0.45)
+        ax.set_ylim(0, ymax)
+        ax.tick_params(labelsize=13)
+        ax.grid(axis="y", alpha=0.25)
+        ax.set_axisbelow(True)
+    axes[0].set_ylabel("Separation distance (km)", fontsize=17)
+    fig.suptitle("Drifter separation by dynamical regime", fontsize=24, y=0.96)
+    from matplotlib.lines import Line2D
+    handles = [Patch(facecolor=palette(index), alpha=0.55, label=name)
+               for name, index in colors.items()]
+    handles.append(Line2D([0], [0], color="black", linewidth=4, label="Lowest median"))
+    fig.legend(handles=handles, loc="lower center", ncol=5,
+               bbox_to_anchor=(0.5, 0.075), fontsize=15, frameon=False)
+    note = "Boxes: P25–P75; whiskers: P10–P90. System-specific valid samples."
+    if reference_day:
+        note += " Regions assigned using observed day 1."
+    if clipped:
+        note += " Triangles: P90 exceeds axis limit."
+        print("Whiskers above requested limits:\n" + "\n".join(clipped))
+    fig.text(0.5, 0.04, note, ha="center", fontsize=11)
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.86, bottom=0.24, wspace=0.23)
+    fig.savefig(output, dpi=300)
+    plt.close(fig)
+    print(f"Saved {output}")
+
+
 def compare_masks(selected, days, args):
     import csv
     args.regions_file = args.regions_file or args.regions_dir / "ocean_basins_and_dynamical_masks.nc"
@@ -104,6 +173,10 @@ def compare_masks(selected, days, args):
     loaded = load_regional_cache(selected, masks, args)
     output = args.output.parent / "dynamical"
     output.mkdir(parents=True, exist_ok=True)
+    if args.region.lower() == "all":
+        draw_dynamical_summary(loaded, output / "dynamical_summary.png", args.region_reference_day)
+    if args.slide_only:
+        return
     suffix = "all" if args.region.lower() == "all" else args.region
     with (output / f"separation_mask_counts_{suffix}.csv").open("w") as stream:
         writer = csv.writer(stream)
@@ -379,8 +452,6 @@ def main():
     if any(d < 1 for d in days):
         parser.error("Lead days must be positive")
     if args.region_type == "dynamical":
-        if args.slide_only:
-            parser.error("--slide-only is not supported for dynamical masks yet")
         compare_masks(selected, days, args)
         return
     if args.region != "Global":
