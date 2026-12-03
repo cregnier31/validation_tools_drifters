@@ -12,6 +12,8 @@ import numpy as np
 import xarray as xr
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
+from cartopy.mpl.ticker import LongitudeFormatter, LatitudeFormatter
+from matplotlib.ticker import FixedLocator
 from scipy.ndimage import gaussian_filter1d
 
 
@@ -142,6 +144,21 @@ def plot_maps(nc, results, day, output):
         ax.set_global()
         ax.add_feature(cfeature.LAND.with_scale("110m"), facecolor="0.82", zorder=2)
         ax.coastlines(resolution="110m", linewidth=0.5, zorder=3)
+        gl = ax.gridlines(crs=ccrs.PlateCarree(), draw_labels=True,
+                          linewidth=0.45, color="0.45", alpha=0.55,
+                          linestyle="--", x_inline=False, y_inline=False)
+        gl.xlocator = FixedLocator(np.arange(-180, 180, 30))
+        gl.ylocator = FixedLocator(np.arange(-80, 81, 20))
+        gl.xformatter = LongitudeFormatter(dateline_direction_label=True)
+        gl.yformatter = LatitudeFormatter()
+        gl.top_labels = False
+        gl.right_labels = False
+        gl.geo_labels = False
+        gl.rotate_labels = False
+        gl.xlabel_style = {"size": 11, "weight": "bold"}
+        gl.ylabel_style = {"size": 11, "weight": "bold"}
+        gl.xpadding = 5
+        gl.ypadding = 5
 
     def density(fig, ax):
         setup(ax)
@@ -149,7 +166,7 @@ def plot_maps(nc, results, day, output):
                            transform=ccrs.PlateCarree(), cmap="viridis",
                            norm=LogNorm(vmin=1, vmax=max(2, counts.max())))
         ax.set_title(f"Observed SVP positions — Day {day} (n={int(counts.sum()):,})", fontsize=16)
-        fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.045, shrink=0.65,
+        fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.10, shrink=0.65,
                      label="Observed endpoints per 1° × 1° cell")
 
     def separation(fig, ax):
@@ -157,19 +174,19 @@ def plot_maps(nc, results, day, output):
         im = ax.pcolormesh(da.lon, da.lat, da, transform=ccrs.PlateCarree(),
                            cmap="rainbow", vmin=0, vmax=100, shading="auto")
         ax.set_title(f"GLOENS — mean separation at Day {day}", fontsize=16)
-        fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.045, shrink=0.65,
+        fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.10, shrink=0.65,
                      extend="max", label="Mean separation (km)")
 
-    projection = {"projection": ccrs.PlateCarree(central_longitude=200)}
-    fig, axes = plt.subplots(2, 1, figsize=(10, 10), subplot_kw=projection)
+    projection = {"projection": ccrs.EckertIV(central_longitude=180)}
+    fig, axes = plt.subplots(2, 1, figsize=(12, 12), subplot_kw=projection)
     density(fig, axes[0])
     separation(fig, axes[1])
-    fig.subplots_adjust(left=0.04, right=0.96, top=0.95, bottom=0.06, hspace=0.25)
+    fig.subplots_adjust(left=0.09, right=0.96, top=0.95, bottom=0.07, hspace=0.35)
     fig.savefig(output, dpi=300, bbox_inches="tight")
     plt.close(fig)
     for draw, name in [(density, f"observation_density_day{day}.png"),
                        (separation, f"GLOENS_mean_separation_day{day}.png")]:
-        fig, ax = plt.subplots(figsize=(10, 5.8), subplot_kw=projection)
+        fig, ax = plt.subplots(figsize=(12, 6.8), subplot_kw=projection)
         draw(fig, ax)
         fig.savefig(output.parent / name, dpi=300, bbox_inches="tight")
         plt.close(fig)
