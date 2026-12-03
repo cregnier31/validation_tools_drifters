@@ -189,7 +189,7 @@ def plot_maps(nc, results, day, output):
         fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.10, shrink=0.65,
                      extend="max", label="Mean separation (km)")
 
-    projection = {"projection": ccrs.EckertIV(central_longitude=180)}
+    projection = {"projection": ccrs.EckertIV(central_longitude=210)}
     fig, axes = plt.subplots(2, 1, figsize=(12, 12), subplot_kw=projection)
     density(fig, axes[0])
     separation(fig, axes[1])
