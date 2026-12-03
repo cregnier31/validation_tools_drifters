@@ -172,7 +172,7 @@ def plot_maps(nc, results, day, output):
     def separation(fig, ax):
         setup(ax)
         im = ax.pcolormesh(da.lon, da.lat, da, transform=ccrs.PlateCarree(),
-                           cmap="rainbow", vmin=0, vmax=100, shading="auto")
+                           cmap="rainbow", vmin=0, vmax=80 if day == 3 else 100, shading="auto")
         ax.set_title(f"GLOENS — mean separation at Day {day}", fontsize=16)
         fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.10, shrink=0.65,
                      extend="max", label="Mean separation (km)")
