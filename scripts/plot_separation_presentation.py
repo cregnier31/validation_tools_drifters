@@ -39,12 +39,15 @@ def separation_samples(results, day):
     return a
 
 
-def plot_histograms(gloens, glo12, output):
+def plot_histograms(gloens, glo12, output, glo12_025=None):
+    systems = [("GLOENS", gloens, "-"), ("GLO12", glo12, "--")]
+    if glo12_025 is not None:
+        systems.append(("GLO12_025", glo12_025, "-."))
     fig, ax = plt.subplots(figsize=(9, 6))
     colors = {1: "#d62728", 3: "#1f77b4", 9: "#2ca02c"}
     bins = np.arange(0, 151, 1)
     centers = (bins[:-1] + bins[1:]) / 2
-    for name, results, style in [("GLOENS", gloens, "-"), ("GLO12", glo12, "--")]:
+    for name, results, style in systems:
         for day, color in colors.items():
             a = separation_samples(results, day)
             freq = gaussian_filter1d(np.histogram(a, bins=bins)[0] / a.size,
@@ -52,7 +55,7 @@ def plot_histograms(gloens, glo12, output):
             ax.plot(centers, freq, color=color, linestyle=style, lw=2.5)
             print(f"{name} day {day}: n={a.size}, peak={centers[freq.argmax()]:.1f} km")
     ax.set(xlim=(0, 150), xlabel="Separation distance (km)", ylabel="Frequency per 1 km bin",
-           title="GLOENS vs GLO12 — separation distributions in 2024")
+           title=" vs ".join(name for name, _, _ in systems) + " — separation distributions in 2024")
     ax.set_yscale("function", functions=(np.sqrt, np.square))
     ax.set_ylim(bottom=0)
     ax.grid(alpha=0.25)
@@ -63,7 +66,7 @@ def plot_histograms(gloens, glo12, output):
                               for d, c in colors.items()], loc="upper right", fontsize=12)
     ax.add_artist(lead)
     ax.legend(handles=[Line2D([0], [0], color="black", lw=2.5, ls=s, label=n)
-                       for n, s in [("GLOENS", "-"), ("GLO12", "--")]],
+                       for n, _, s in systems],
               loc="center right", fontsize=12)
     fig.text(0.5, 0.02, "System-specific valid samples; normalization includes distances above 150 km.",
              ha="center", fontsize=10)
@@ -210,14 +213,20 @@ def main():
     p.add_argument("--gloens-nc", type=Path, help="Optional gridded NetCDF; otherwise reconstruct from pickle")
     p.add_argument("--gloens-pickle", required=True, type=Path)
     p.add_argument("--glo12-pickle", required=True, type=Path)
+    p.add_argument("--glo12-025-pickle", type=Path, help="Optional coarsened GLO12 annual diagnostics")
+    p.add_argument("--histograms-only", action="store_true", help="Skip map generation")
     p.add_argument("--map-day", type=int, default=3, choices=[1, 3, 9])
     p.add_argument("--output", type=Path, default=Path("imgs/AdvectionRK4/presentation"))
     a = p.parse_args()
     a.output.mkdir(parents=True, exist_ok=True)
     gloens, glo12 = load(a.gloens_pickle), load(a.glo12_pickle)
-    plot_maps(a.gloens_nc, gloens, a.map_day,
-              a.output / f"separation_day{a.map_day}_observation_density.png")
-    plot_histograms(gloens, glo12, a.output / "separation_distribution_GLOENS_vs_GLO12.png")
+    glo12_025 = load(a.glo12_025_pickle) if a.glo12_025_pickle else None
+    if not a.histograms_only:
+        plot_maps(a.gloens_nc, gloens, a.map_day,
+                  a.output / f"separation_day{a.map_day}_observation_density.png")
+    filename = ("separation_distribution_GLOENS_vs_GLO12_vs_GLO12_025.png"
+                if glo12_025 is not None else "separation_distribution_GLOENS_vs_GLO12.png")
+    plot_histograms(gloens, glo12, a.output / filename, glo12_025)
 
 
 if __name__ == "__main__":
