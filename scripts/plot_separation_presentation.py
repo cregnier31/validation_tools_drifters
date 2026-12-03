@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Presentation figures from existing annual NetCDF and diagnostic pickles."""
+import argparse
+import pickle
+from pathlib import Path
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.colors import LogNorm
+from matplotlib.lines import Line2D
+import numpy as np
+import xarray as xr
+import cartopy.crs as ccrs
+import cartopy.feature as cfeature
+from scipy.ndimage import gaussian_filter1d
+
+
+def load(path):
+    with path.open("rb") as f:
+        return pickle.load(f)
+
+
+def separation_samples(results, day):
+    chunks = []
+    for record in results:
+        if not record or "sep_dist_daily" not in record:
+            continue
+        a = np.asarray(record["sep_dist_daily"], dtype=float)
+        if a.ndim and a.shape[-1] >= day:
+            chunks.append(a.reshape(-1, a.shape[-1])[:, day - 1])
+    if not chunks:
+        raise ValueError(f"No separation data for day {day}")
+    a = np.concatenate(chunks)
+    a = a[np.isfinite(a) & (a >= 0)]
+    if not a.size:
+        raise ValueError(f"No valid separation samples for day {day}")
+    return a
+
+
+def plot_histograms(gloens, glo12, output):
+    fig, ax = plt.subplots(figsize=(9, 6))
+    colors = {1: "#d62728", 3: "#1f77b4", 9: "#2ca02c"}
+    bins = np.arange(0, 151, 1)
+    centers = (bins[:-1] + bins[1:]) / 2
+    for name, results, style in [("GLOENS", gloens, "-"), ("GLO12", glo12, "--")]:
+        for day, color in colors.items():
+            a = separation_samples(results, day)
+            freq = gaussian_filter1d(np.histogram(a, bins=bins)[0] / a.size,
+                                     sigma=1.5, mode="reflect")
+            ax.plot(centers, freq, color=color, linestyle=style, lw=2.5)
+            print(f"{name} day {day}: n={a.size}, peak={centers[freq.argmax()]:.1f} km")
+    ax.set(xlim=(0, 150), xlabel="Separation distance (km)", ylabel="Frequency per 1 km bin",
+           title="GLOENS vs GLO12 — separation distributions in 2024")
+    ax.set_yscale("function", functions=(np.sqrt, np.square))
+    ax.set_ylim(bottom=0)
+    ax.grid(alpha=0.25)
+    ax.tick_params(labelsize=12)
+    ax.xaxis.label.set_size(14)
+    ax.yaxis.label.set_size(14)
+    lead = ax.legend(handles=[Line2D([0], [0], color=c, lw=2.5, label=f"Day {d}")
+                              for d, c in colors.items()], loc="upper right", fontsize=12)
+    ax.add_artist(lead)
+    ax.legend(handles=[Line2D([0], [0], color="black", lw=2.5, ls=s, label=n)
+                       for n, s in [("GLOENS", "-"), ("GLO12", "--")]],
+              loc="center right", fontsize=12)
+    fig.text(0.5, 0.02, "System-specific valid samples; normalization includes distances above 150 km.",
+             ha="center", fontsize=10)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(output, dpi=300)
+    plt.close(fig)
+
+
+def observation_counts(results, day):
+    lon_edges = np.arange(-180, 181)
+    lat_edges = np.arange(-90, 91)
+    counts = np.zeros((180, 360))
+    for record in results:
+        if not record:
+            continue
+        diag = record.get("liu_diagnostics_daily", {})
+        if not all(k in diag for k in ("observed_lon", "observed_lat")):
+            raise ValueError("Observed coordinates missing from annual diagnostics")
+        lon, lat = [np.asarray(diag[k], dtype=float) for k in ("observed_lon", "observed_lat")]
+        if lon.shape != lat.shape:
+            raise ValueError("Observed coordinate shapes differ")
+        if lon.ndim == 1:
+            lon, lat = lon[None, :], lat[None, :]
+        if lon.shape[-1] < day:
+            continue
+        x, y = lon[..., day-1].ravel(), lat[..., day-1].ravel()
+        valid = np.isfinite(x) & np.isfinite(y) & (np.abs(y) <= 90)
+        counts += np.histogram2d(y[valid], (x[valid]+180)%360-180,
+                                 bins=(lat_edges, lon_edges))[0]
+    if not counts.any():
+        raise ValueError("No observed positions available")
+    return lon_edges, lat_edges, counts
+
+
+def plot_maps(nc, results, day, output):
+    x, y, counts = observation_counts(results, day)
+    fig, axes = plt.subplots(2, 1, figsize=(10, 10),
+                             subplot_kw={"projection": ccrs.PlateCarree(central_longitude=200)})
+    for ax in axes:
+        ax.set_global()
+        ax.add_feature(cfeature.LAND.with_scale("110m"), facecolor="0.82", zorder=2)
+        ax.coastlines(resolution="110m", linewidth=0.5, zorder=3)
+    im = axes[0].pcolormesh(x, y, np.ma.masked_less_equal(counts, 0),
+                           transform=ccrs.PlateCarree(), cmap="viridis",
+                           norm=LogNorm(vmin=1, vmax=max(2, counts.max())))
+    axes[0].set_title(f"Observed SVP positions — Day {day} (n={int(counts.sum()):,})", fontsize=16)
+    fig.colorbar(im, ax=axes[0], orientation="horizontal", pad=0.045, shrink=0.65,
+                 label="Observed endpoints per 1° × 1° cell")
+    with xr.open_dataset(nc, decode_times=False) as ds:
+        da = ds["mean_separation_distance"].isel(leadtime=day-1).transpose("lat", "lon").load()
+    im = axes[1].pcolormesh(da.lon, da.lat, da, transform=ccrs.PlateCarree(),
+                           cmap="rainbow", vmin=0, vmax=100, shading="auto")
+    axes[1].set_title(f"GLOENS — mean separation at Day {day}", fontsize=16)
+    fig.colorbar(im, ax=axes[1], orientation="horizontal", pad=0.045, shrink=0.65,
+                 extend="max", label="Mean separation (km)")
+    fig.subplots_adjust(left=0.04, right=0.96, top=0.95, bottom=0.06, hspace=0.25)
+    fig.savefig(output, dpi=300)
+    plt.close(fig)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--gloens-nc", required=True, type=Path)
+    p.add_argument("--gloens-pickle", required=True, type=Path)
+    p.add_argument("--glo12-pickle", required=True, type=Path)
+    p.add_argument("--map-day", type=int, default=3, choices=[1, 3, 9])
+    p.add_argument("--output", type=Path, default=Path("imgs/AdvectionRK4/presentation"))
+    a = p.parse_args()
+    a.output.mkdir(parents=True, exist_ok=True)
+    gloens, glo12 = load(a.gloens_pickle), load(a.glo12_pickle)
+    plot_maps(a.gloens_nc, gloens, a.map_day,
+              a.output / f"separation_day{a.map_day}_observation_density.png")
+    plot_histograms(gloens, glo12, a.output / "separation_distribution_GLOENS_vs_GLO12.png")
+
+
+if __name__ == "__main__":
+    main()
