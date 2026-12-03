@@ -72,10 +72,8 @@ def plot_histograms(gloens, glo12, output):
     plt.close(fig)
 
 
-def observation_counts(results, day):
-    lon_edges = np.arange(-180, 181)
-    lat_edges = np.arange(-90, 91)
-    counts = np.zeros((180, 360))
+def observation_counts(results, day, lon_edges, lat_edges):
+    counts = np.zeros((len(lat_edges)-1, len(lon_edges)-1))
     for record in results:
         if not record:
             continue
@@ -131,7 +129,6 @@ def gridded_separation(results, day):
 
 
 def plot_maps(nc, results, day, output):
-    x, y, counts = observation_counts(results, day)
     if nc is None:
         da = gridded_separation(results, day)
     else:
@@ -139,6 +136,21 @@ def plot_maps(nc, results, day, output):
             da = ds["mean_separation_distance"].isel(leadtime=day-1).transpose("lat", "lon").load()
     if not np.isfinite(da.values).any():
         raise ValueError(f"No finite mean separation values for day {day}")
+
+    da = da.assign_coords(lon=(da.lon + 180) % 360 - 180).sortby("lon").sortby("lat")
+
+    def cell_edges(centers):
+        centers = np.asarray(centers, dtype=float)
+        steps = np.diff(centers)
+        if len(steps) == 0 or not np.allclose(steps, steps[0]) or steps[0] <= 0:
+            raise ValueError("Expected regular spatial grid")
+        return np.r_[centers - steps[0]/2, centers[-1] + steps[0]/2]
+
+    x, y = cell_edges(da.lon), cell_edges(da.lat)
+    if not np.allclose([x[0], x[-1], y[0], y[-1]], [-180, 180, -90, 90]):
+        raise ValueError("Expected global separation grid")
+    x, y, counts = observation_counts(results, day, x, y)
+    grid_label = f"{x[1]-x[0]:g}° × {y[1]-y[0]:g}°"
 
     def setup(ax):
         ax.set_global()
@@ -167,11 +179,11 @@ def plot_maps(nc, results, day, output):
                            norm=LogNorm(vmin=1, vmax=max(2, counts.max())))
         ax.set_title(f"Observed SVP positions — Day {day} (n={int(counts.sum()):,})", fontsize=16)
         fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.10, shrink=0.65,
-                     label="Observed endpoints per 1° × 1° cell")
+                     label=f"Observed endpoints per {grid_label} cell")
 
     def separation(fig, ax):
         setup(ax)
-        im = ax.pcolormesh(da.lon, da.lat, da, transform=ccrs.PlateCarree(),
+        im = ax.pcolormesh(x, y, da, transform=ccrs.PlateCarree(),
                            cmap="rainbow", vmin=0, vmax=80 if day == 3 else 100, shading="auto")
         ax.set_title(f"GLOENS — mean separation at Day {day}", fontsize=16)
         fig.colorbar(im, ax=ax, orientation="horizontal", pad=0.10, shrink=0.65,
