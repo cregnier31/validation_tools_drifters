@@ -96,6 +96,38 @@ def observation_counts(results, day):
     return lon_edges, lat_edges, counts
 
 
+def gridded_separation(results, day):
+    """Reconstruct the annual count-weighted map on the original global grid."""
+    total = count = None
+    for record in results:
+        if record is None:
+            continue
+        sums = np.asarray(record["sum_sep"], dtype=float)
+        counts = np.asarray(record["count_sep"], dtype=float)
+        if sums.ndim != 3 or sums.shape != counts.shape:
+            raise ValueError("Expected gridded (lat, lon, leadtime) sums and counts")
+        if sums.shape[-1] < day:
+            continue
+        sums, counts = sums[..., day-1], counts[..., day-1]
+        valid = np.isfinite(sums) & np.isfinite(counts) & (counts > 0)
+        if total is None:
+            total, count = np.zeros_like(sums), np.zeros_like(counts)
+        if sums.shape != total.shape:
+            raise ValueError("Inconsistent spatial grid across cycles")
+        total += np.where(valid, sums, 0)
+        count += np.where(valid, counts, 0)
+    if total is None or not np.any(count > 0):
+        raise ValueError(f"No gridded separation samples for day {day}")
+    ny, nx = total.shape
+    if nx != 2 * ny:
+        raise ValueError("Expected global regular latitude-longitude grid")
+    res = 180 / ny
+    mean = np.divide(total, count, out=np.full_like(total, np.nan), where=count > 0)
+    return xr.DataArray(mean, dims=("lat", "lon"),
+                        coords={"lat": -90 + (np.arange(ny)+0.5)*res,
+                                "lon": -180 + (np.arange(nx)+0.5)*res})
+
+
 def plot_maps(nc, results, day, output):
     x, y, counts = observation_counts(results, day)
     fig, axes = plt.subplots(2, 1, figsize=(10, 10),
@@ -110,8 +142,11 @@ def plot_maps(nc, results, day, output):
     axes[0].set_title(f"Observed SVP positions — Day {day} (n={int(counts.sum()):,})", fontsize=16)
     fig.colorbar(im, ax=axes[0], orientation="horizontal", pad=0.045, shrink=0.65,
                  label="Observed endpoints per 1° × 1° cell")
-    with xr.open_dataset(nc, decode_times=False) as ds:
-        da = ds["mean_separation_distance"].isel(leadtime=day-1).transpose("lat", "lon").load()
+    if nc is None:
+        da = gridded_separation(results, day)
+    else:
+        with xr.open_dataset(nc, decode_times=False) as ds:
+            da = ds["mean_separation_distance"].isel(leadtime=day-1).transpose("lat", "lon").load()
     im = axes[1].pcolormesh(da.lon, da.lat, da, transform=ccrs.PlateCarree(),
                            cmap="rainbow", vmin=0, vmax=100, shading="auto")
     axes[1].set_title(f"GLOENS — mean separation at Day {day}", fontsize=16)
@@ -124,7 +159,7 @@ def plot_maps(nc, results, day, output):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--gloens-nc", required=True, type=Path)
+    p.add_argument("--gloens-nc", type=Path, help="Optional gridded NetCDF; otherwise reconstruct from pickle")
     p.add_argument("--gloens-pickle", required=True, type=Path)
     p.add_argument("--glo12-pickle", required=True, type=Path)
     p.add_argument("--map-day", type=int, default=3, choices=[1, 3, 9])
