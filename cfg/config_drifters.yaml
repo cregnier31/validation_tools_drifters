@@ -98,6 +98,21 @@ model_params:
     meshmask: "/scratch/cregnier/static/iORCA025_meshmask_v3.1.nc"
 
 
+  GLO36_FCST:
+    input_format: "zarr"
+    velocity_mode: "deterministic"
+    bucket_name: "project-moi-glo36-oceanbench/public"
+    endpoint_url: "https://minio.dive.edito.eu"
+    path: "s3://project-moi-glo36-oceanbench/public"
+    lon: "lon"
+    lat: "lat"
+    time: "time"
+    var_u: "uo"
+    var_v: "vo"
+    grid_type: "regular"
+    u_depth: "depth"
+    v_depth: "depth"
+
   GLO12_FCST:
 
     #path: "/utmp/smer/regnierc/SORT-2/DAILY/GLO12Q/glo12qv4/"
