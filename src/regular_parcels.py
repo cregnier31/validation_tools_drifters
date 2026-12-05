@@ -64,7 +64,14 @@ def run_regular_parcels(velocities, day, lon0, lat0, output_path, *,
     # native field is at day N-1, so extend its velocity unchanged through
     # day N+1 to provide a full-day tail and an RK4 interpolation guard.
     # This is persistence extrapolation, not additional forecast information.
-    if available < required + dt_seconds:
+    if available == required:
+        # Preserve the full native window; only append the numerical guard
+        # required by Parcels at the final endpoint.
+        guard = times[-1] + pd.Timedelta(seconds=dt_seconds)
+        u = xr.concat([u, u.isel(time=-1).expand_dims(time=[guard])], dim="time")
+        v = xr.concat([v, v.isel(time=-1).expand_dims(time=[guard])], dim="time")
+        log.info("Regular-grid: appended one timestep endpoint guard at %s", guard)
+    elif available < required + dt_seconds:
         if len(times) != drift_days or not np.all(
                 np.diff(times.values) == np.timedelta64(1, "D")):
             raise ValueError(
