@@ -59,7 +59,17 @@ def open_velocity_dataset(source, *, storage_options=None, chunks=None):
                 )
             else:
                 source = fsspec.get_mapper(source, **(storage_options or {}))
-        return xr.open_zarr(source, consolidated=False, chunks=chunks or {})
+        ds = xr.open_zarr(source, consolidated=False, chunks=chunks or {})
+        if {"first_day_datetime", "lead_day_index"} <= set(ds.dims):
+            import numpy as np
+            if ds.sizes["first_day_datetime"] != 1:
+                ds.close()
+                raise ValueError("Expected exactly one first_day_datetime")
+            times = ds.first_day_datetime.values[0] + ds.lead_day_index.values.astype("timedelta64[D]")
+            original = ds
+            ds = ds.isel(first_day_datetime=0, drop=True).rename({"lead_day_index": "time"}).assign_coords(time=times)
+            ds.set_close(original.close)
+        return ds
     if storage_options:
         raise ValueError("storage_options only applies to Zarr")
     if any(char in source for char in "*?["):
