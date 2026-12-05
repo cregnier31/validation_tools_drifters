@@ -8,7 +8,7 @@ from configparser import ConfigParser
 
 # Models whose S3 forecast stores are named YYYYMMDD.zarr.
 DIRECT_DATE_ZARR_MODELS = frozenset({
-    "GLOW", "GLONET", "GLONET2", "GLO12", "GLO12_TEST8", "GLO12_025",
+    "GLOW", "GLONET", "GLONET2", "GLO12", "GLO12_TEST8", "GLO12_025", "GLO36",
 })
 WEEKLY_WEDNESDAY_ZARR_MODELS = frozenset({"GLO12", "GLO12_TEST8", "GLO12_025", "GLONET", "GLONET2"})
 from data_io import Retrieve_data_local
@@ -132,7 +132,7 @@ def process_one_day(day, config_dict):
         DRIFT_PATH,
         DIR_OUT,
         log,
-        start_hour=12 if MODEL.upper() == "GLOENS" and leadtime == "FCST" else 0,
+        start_hour=12 if MODEL.upper() in {"GLOENS", "GLO36"} and leadtime == "FCST" else 0,
         )
     #if trajs_obs is None:
     if result is None:
@@ -232,7 +232,11 @@ def process_one_day(day, config_dict):
                     # These forecast stores are initialized weekly on Wednesdays, not daily.
                     # Keep the simulation date unchanged for the forecast-window selection.
                     store_day = day
-                    if MODEL.upper() in WEEKLY_WEDNESDAY_ZARR_MODELS:
+                    if MODEL.upper() == "GLO36":
+                        if day.weekday() != 1 or DRIFT_TIME > 6:
+                            raise ValueError("GLO36 requires Tuesday releases and at most six drift days")
+                        store_day = day - pd.Timedelta(days=6)
+                    elif MODEL.upper() in WEEKLY_WEDNESDAY_ZARR_MODELS:
                         store_day = day - pd.Timedelta(days=(day.weekday() - 2) % 7)
                         log.info("Regular-grid weekly forecast: simulation %s uses initialization %s", day.strftime("%Y%m%d"), store_day.strftime("%Y%m%d"))
                     date = store_day.strftime("%Y%m%d")
@@ -266,7 +270,7 @@ def process_one_day(day, config_dict):
                 v_store = config_info.get("zarr_v_store") or u_store
                 storage_options = None
             with prepare_velocity_forecast(
-                u_store, v_store, day, days=int(DRIFT_TIME),
+                u_store, v_store, day, days=int(DRIFT_TIME) + (1 if MODEL.upper() == "GLO36" else 0),
                 storage_options=storage_options,
                 mode=config_info["zarr_velocity_mode"],
                 member=config_info["zarr_ensemble_member"],
