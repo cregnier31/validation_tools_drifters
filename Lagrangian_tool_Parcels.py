@@ -417,17 +417,17 @@ def main():
             plot_scores(runtime["dir_out_imgs"], str(stats_file),
                         runtime["config_info"], log,
                         list_days=([1, 3, 5, 9, 12, 15, 20, 28]
-                                   if args.system.upper() == "GLOENS"
+                                   if args.system.upper() in {"GLOENS", "GLOBCURRENT"}
                                    else [1, 3, 5, 9]))
         compute_and_plot_histograms(
             results_stats, runtime["dir_out_imgs"], runtime["config_info"], log,
             days=([1, 3, 5, 7, 9, 12, 15, 20, 28]
-                  if args.system.upper() == "GLOENS"
+                  if args.system.upper() in {"GLOENS", "GLOBCURRENT"}
                   else [1, 3, 5, 7, 9]))
         from plot_functions import plot_extended_trajectory_diagnostics
         lead_groups = (
             ((1, 3, 5, 7), (9, 12, 15, 20), (28,))
-            if args.system.upper() == "GLOENS"
+            if args.system.upper() in {"GLOENS", "GLOBCURRENT"}
             else ((1, 3, 5, 7, 9),) if args.system.upper() == "GLOW"
             else ((1, 3, 5, 7), (9,))
         )
@@ -451,6 +451,8 @@ def main():
         days = runtime["start_days"]
     # Weekly Wednesday forecast systems: only launch available initialization cycles.
     # Do not start a new 10-day trajectory on intervening calendar dates.
+    if args.system.upper() == "GLOBCURRENT":
+        days = [day for day in days if day.weekday() == 3]
     if args.lead.upper() == "FCST" and args.system.upper() == "GLO36":
         days = [day for day in days if day.weekday() == 1]
     if args.lead.upper() == "FCST" and args.system.upper() in {"GLO12", "GLO12_TEST8", "GLO12_025", "GLONET", "GLONET2"}:
@@ -511,19 +513,19 @@ def main():
         plot_scores(runtime["dir_out_imgs"], runtime["stats_out"],
                     runtime["config_info"], log,
                     list_days=([1, 3, 5, 9, 12, 15, 20, 28]
-                               if runtime["config_info"]["SYSTEM"].upper() == "GLOENS"
+                               if runtime["config_info"]["SYSTEM"].upper() in {"GLOENS", "GLOBCURRENT"}
                                else [1, 3, 5, 9]))
         compute_and_plot_histograms(results_stats, runtime["dir_out_imgs"],
                                     runtime["config_info"], log,
                                     days=([1, 3, 5, 7, 9, 12, 15, 20, 28]
-                                          if runtime["config_info"]["SYSTEM"].upper() == "GLOENS"
+                                          if runtime["config_info"]["SYSTEM"].upper() in {"GLOENS", "GLOBCURRENT"}
                                           else [1, 3, 5, 7, 9]
                                           if runtime["config_info"]["SYSTEM"].upper() == "GLOW"
                                           else [1, 3, 5, 7, 10]))
         from plot_functions import plot_extended_trajectory_diagnostics
         lead_groups = (
             ((1, 3, 5, 7), (9, 12, 15, 20), (28,))
-            if runtime["config_info"]["SYSTEM"].upper() == "GLOENS"
+            if runtime["config_info"]["SYSTEM"].upper() in {"GLOENS", "GLOBCURRENT"}
             else ((1, 3, 5, 7, 9),) if runtime["config_info"]["SYSTEM"].upper() == "GLOW"
             else ((1, 3, 5, 7), (9,))
         )
