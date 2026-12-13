@@ -132,7 +132,7 @@ def process_one_day(day, config_dict):
         DRIFT_PATH,
         DIR_OUT,
         log,
-        start_hour=12 if MODEL.upper() in {"GLOENS", "GLO36"} and leadtime == "FCST" else 0,
+        start_hour=12 if (MODEL.upper() == "GLOBCURRENT" or (MODEL.upper() in {"GLOENS", "GLO36"} and leadtime == "FCST")) else 0,
         )
     #if trajs_obs is None:
     if result is None:
@@ -173,6 +173,7 @@ def process_one_day(day, config_dict):
     is_gloens_parquet = (
         (config_info.get("input_format", "netcdf").lower() == "zarr"
          and engine.lower() == "parcels")
+        or config_info.get("input_format") == "netcdf_daily_regular"
         or use_netcdf_parcels4
         or use_parcels3_parquet
     )
@@ -223,7 +224,31 @@ def process_one_day(day, config_dict):
         DATE_END_PLUS_DRIFT_TIME = day + datetime.timedelta(days=DRIFT_TIME)
 
         # Zarr transport is independent of ensemble selection and model identity.
-        if config_info.get("input_format", "netcdf").lower() == "zarr":
+        if config_info.get("input_format") == "netcdf_daily_regular":
+            from pathlib import Path
+            import xarray as xr
+            from contextlib import ExitStack
+            from regular_parcels import run_regular_parcels
+            settings = config_dict["config_model_params"][f"{MODEL}_{leadtime}"]
+            root = Path(settings["path"])
+            with ExitStack() as stack:
+                fields = []
+                for offset in range(int(DRIFT_TIME) + 1):
+                    valid = pd.Timestamp(day).normalize() + pd.Timedelta(days=offset, hours=12)
+                    files = sorted((root / str(valid.year)).rglob(f"dataset-uv-rep-daily_{valid:%Y%m%d}T1200Z_P*.nc"))
+                    if len(files) != 1:
+                        raise ValueError(f"Expected one GlobCurrent file for {valid}: {files}")
+                    ds = stack.enter_context(xr.open_dataset(files[0]))
+                    if ds.sizes.get("time") != 1 or pd.Timestamp(ds.time.values[0]) != valid:
+                        raise ValueError(f"Unexpected GlobCurrent valid time in {files[0]}")
+                    fields.append(ds[[settings["var_u"], settings["var_v"]]].sel(depth=[float(DEPTH)]).load())
+                velocities = xr.concat(fields, dim="time", join="exact")
+                run_regular_parcels(velocities, day, lon0, lat0, f_traj,
+                    drift_days=DRIFT_TIME, u_name=settings["var_u"], v_name=settings["var_v"],
+                    depth=float(DEPTH), scheme=config_info["scheme"],
+                    dt_minutes=config_info["parcels_dt_minutes"],
+                    sampling_hours=config_info["parcels_sampling_hours"], log=log)
+        elif config_info.get("input_format", "netcdf").lower() == "zarr":
             if engine.lower() != "parcels":
                 raise NotImplementedError("Zarr velocity inputs currently require Parcels")
             from forecast_inputs import prepare_velocity_forecast, discover_gloens_stores
