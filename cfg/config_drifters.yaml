@@ -41,6 +41,16 @@ path_data:
 
 model_params:
 
+  GLOBCURRENT_HDCT:
+    input_format: "netcdf_daily_regular"
+    path: "/scratch/cregnier/DATA/CURRENTS/GLOBCURRENT/"
+    lon: "longitude"
+    lat: "latitude"
+    time: "time"
+    var_u: "uo"
+    var_v: "vo"
+    grid_type: "regular"
+
   # GLONET deterministic daily forecast on EDITO S3.
   # Store name: YYYYMMDD.zarr (e.g. 20240103.zarr).
   GLONET_FCST:
